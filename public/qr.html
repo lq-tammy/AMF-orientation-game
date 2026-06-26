@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2026AMF · 扫码入口</title>
+  <script src="/vendor/tailwind.js"></script>
+  <script src="/vendor/qrcode.min.js"></script>
+  <style>
+    html,body{margin:0;height:100%;font-family:"Noto Serif SC","Songti SC","PingFang SC",system-ui,serif;
+      background:radial-gradient(ellipse at 50% 0%,#15203f 0%,#0B1026 55%,#060914 100%);color:#fff;}
+    .glow{background:linear-gradient(90deg,rgba(247,231,180,.4),#F7E7B4,rgba(247,231,180,.4));
+      background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sh 6s linear infinite;}
+    @keyframes sh{to{background-position:200% center;}}
+    .gold-input{background:rgba(255,255,255,.04);border:1px solid rgba(236,201,75,.35);color:#fff;}
+    .gold-input:focus{outline:none;border-color:#ECC94B;box-shadow:0 0 0 3px rgba(236,201,75,.15);}
+    .gold-btn{background:linear-gradient(135deg,#ECC94B,#D69E2E);color:#2a1d04;font-weight:700;}
+    #qrbox{background:#fff;padding:18px;border-radius:16px;display:inline-block;line-height:0;
+      box-shadow:0 0 40px rgba(236,201,75,.35);}
+  </style>
+</head>
+<body>
+  <div class="min-h-screen flex flex-col items-center justify-center px-6 text-center">
+    <p class="glow text-sm tracking-[0.4em] mb-2">2026 · AMF</p>
+    <h1 class="text-2xl font-semibold mb-1">扫码点亮拼图</h1>
+    <p class="text-white/45 text-sm mb-8">手机微信「扫一扫」即可参与</p>
+
+    <div id="qrbox" class="mb-6"></div>
+
+    <p id="urlText" class="text-amber-200/80 text-sm break-all max-w-sm mb-8"></p>
+
+    <div class="w-full max-w-md text-left">
+      <label class="text-white/50 text-xs">公网链接（用 ngrok / cpolar 穿透后粘贴这里，回车生成）</label>
+      <div class="flex gap-2 mt-2">
+        <input id="urlInput" type="text" placeholder="https://xxxx.ngrok-free.app"
+          class="gold-input flex-1 rounded-lg px-3 py-2 text-sm" />
+        <button id="genBtn" class="gold-btn rounded-lg px-5 py-2 text-sm">生成</button>
+      </div>
+      <p class="text-white/30 text-xs mt-3 leading-relaxed">
+        留空则默认用当前浏览器地址（仅同一局域网手机可扫）。<br/>
+        现场跨网络务必填穿透后的 https 链接。
+      </p>
+    </div>
+  </div>
+
+  <script>
+    const box = document.getElementById('qrbox');
+    const urlText = document.getElementById('urlText');
+    const input = document.getElementById('urlInput');
+    const btn = document.getElementById('genBtn');
+
+    function render(url) {
+      box.innerHTML = '';
+      new QRCode(box, { text: url, width: 280, height: 280,
+        colorDark: '#0B1026', colorLight: '#ffffff',
+        correctLevel: QRCode.CorrectLevel.M });
+      urlText.textContent = url;
+    }
+
+    // 默认：当前访问地址的根路径（手机端入口）
+    const defaultUrl = location.origin + '/';
+    input.value = location.origin.startsWith('http://localhost') ? '' : defaultUrl;
+    render(input.value || defaultUrl);
+
+    function go() {
+      let v = input.value.trim();
+      if (v && !/^https?:\/\//.test(v)) v = 'https://' + v;
+      render(v || defaultUrl);
+    }
+    btn.addEventListener('click', go);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  </script>
+</body>
+</html>

@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2026AMF · 微光汇聚</title>
+
+  <script src="/vendor/tailwind.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/vendor/confetti.browser.min.js"></script>
+  <script src="/vendor/qrcode.min.js"></script>
+
+  <style>
+    :root {
+      --bg-deep: #0B1026;
+      --bg-deep-2: #060914;
+      --gold: #ECC94B;
+      --champagne: #F7E7B4;
+      --rose: #E0568E;
+    }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: radial-gradient(ellipse at 50% 40%, #14203f 0%, var(--bg-deep) 46%, var(--bg-deep-2) 100%);
+      font-family: "Noto Serif SC", "Songti SC", "STSong", serif;
+      color: #fff;
+    }
+    .stars {
+      position: fixed; inset: 0;
+      background-image:
+        radial-gradient(1px 1px at 20% 30%, rgba(255,255,255,0.7), transparent),
+        radial-gradient(1px 1px at 70% 60%, rgba(255,255,255,0.5), transparent),
+        radial-gradient(2px 2px at 40% 80%, rgba(255,255,255,0.4), transparent),
+        radial-gradient(1px 1px at 85% 20%, rgba(255,255,255,0.6), transparent),
+        radial-gradient(1.5px 1.5px at 55% 45%, rgba(255,255,255,0.5), transparent);
+      animation: drift 60s linear infinite; opacity: 0.6;
+    }
+    @keyframes drift { from { transform: translateY(0); } to { transform: translateY(-40px); } }
+
+    .glow-title {
+      font-weight: 300; letter-spacing: 0.5em;
+      background: linear-gradient(90deg, rgba(247,231,180,0.25), rgba(247,231,180,0.9), rgba(247,231,180,0.25));
+      background-size: 200% auto; -webkit-background-clip: text; background-clip: text;
+      color: transparent; animation: shine 6s linear infinite;
+    }
+    @keyframes shine { to { background-position: 200% center; } }
+    .counter { font-variant-numeric: tabular-nums; letter-spacing: 0.08em; }
+
+    .flower-board {
+      position: relative;
+      width: min(82vh, 90vw);
+      aspect-ratio: 1 / 1;
+    }
+    /* 花朵背后柔和的粉色光晕，呼应参考图的粉调底色 */
+    .flower-board::before {
+      content: ''; position: absolute; inset: -10%;
+      border-radius: 50%; z-index: 0;
+      background: radial-gradient(circle at 50% 50%,
+        rgba(255,170,205,0.12), rgba(255,150,200,0.05) 46%, transparent 68%);
+      filter: blur(10px);
+      transition: opacity 1.2s ease, transform 1.2s ease;
+    }
+    .flower-svg {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      overflow: visible; z-index: 1;
+      transition: filter 1.2s ease;
+    }
+    .flower-svg.bloom { filter: drop-shadow(0 0 26px rgba(255,170,205,0.45)); }
+
+    /* 中心花蕊光晕 */
+    .core-glow { transition: opacity 1.2s ease; }
+    .flower-svg.bloom .core-glow { opacity: 0.85; }
+
+    /* 花瓣：未点亮态（仅留淡淡轮廓，等待被点亮） */
+    .petal {
+      fill: rgba(255, 240, 246, 0.045);
+      stroke: rgba(255, 195, 220, 0.20);
+      stroke-width: 0.34;
+      stroke-linejoin: round;
+      transform-box: fill-box;
+      transform-origin: center;
+      transition: fill 0.8s ease, stroke 0.8s ease, filter 0.8s ease;
+    }
+
+    /* 点亮态：玉兰花瓣 —— 中心洋红、外缘洁白（由 #magnolia 径向渐变统一着色） */
+    .petal.lit {
+      fill: url(#magnolia);
+      stroke: rgba(228, 150, 184, 0.55);
+      stroke-width: 0.4;
+      filter: drop-shadow(0 0 1.6px rgba(255, 180, 212, 0.85));
+      animation: pop 0.7s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .petal.lit.k-inner { stroke: rgba(228, 130, 172, 0.6); }
+    .petal.lit.k-core  { stroke: rgba(214, 90, 145, 0.7); filter: drop-shadow(0 0 2px rgba(224, 86, 142, 0.9)); }
+    @keyframes pop {
+      0%   { transform: scale(0.55); opacity: 0.2; }
+      60%  { transform: scale(1.07); }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    .names { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+    .name {
+      position: absolute; transform: translate(-50%, -50%);
+      text-align: center; font-weight: 700;
+      font-size: 12px; line-height: 1.02; /* JS 会按花瓣大小覆盖 */
+      width: 9%; word-break: break-all;
+      opacity: 0; transition: opacity 0.5s ease 0.3s;
+    }
+    .name.show { opacity: 1; }
+    /* 白色花瓣上用深玫瑰色字；洋红花心上用白字 */
+    .name.t-dark  { color: #7a2546; text-shadow: 0 1px 0 rgba(255,255,255,0.5); }
+    .name.t-light { color: #fff;    text-shadow: 0 1px 3px rgba(120,20,60,0.7); }
+
+    #qrcard {
+      position: fixed; right: 2.4vw; bottom: 2.4vw;
+      background: rgba(255,255,255,0.96); border-radius: 16px;
+      padding: 14px 14px 10px; text-align: center;
+      box-shadow: 0 0 36px rgba(255,150,200,0.4);
+      transition: opacity 1s ease, transform 1s ease; z-index: 40;
+    }
+    #qrcard #qrcode { line-height: 0; }
+    #qrcard p { margin: 8px 0 0; color: #0B1026; font-size: 13px; letter-spacing: 0.15em; font-weight: 600; }
+    #qrcard.hide { opacity: 0; transform: translateY(20px); pointer-events: none; }
+
+    #celebration {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(ellipse at center, rgba(11,16,38,0.6), rgba(6,9,20,0.92));
+      opacity: 0; pointer-events: none; transition: opacity 1.2s ease; z-index: 50;
+    }
+    #celebration.show { opacity: 1; }
+    .final-text {
+      font-size: clamp(40px, 7vw, 120px); font-weight: 700; letter-spacing: 0.1em;
+      background: linear-gradient(135deg, #fff 0%, #FBD3E0 35%, #E0568E 65%, #fff 100%);
+      background-size: 200% auto; -webkit-background-clip: text; background-clip: text;
+      color: transparent; animation: shine 4s linear infinite; text-align: center;
+      filter: drop-shadow(0 0 30px rgba(255,150,200,0.5));
+    }
+  </style>
+</head>
+
+<body>
+  <div class="stars"></div>
+
+  <div class="relative z-10 h-screen flex flex-col items-center justify-center px-[4vw] py-[2vh]">
+    <h1 id="topText" class="glow-title text-center text-[clamp(18px,2.4vw,40px)] mb-[1.2vh]">
+      付出善意，彼此连接
+    </h1>
+    <div class="counter text-[clamp(13px,1.2vw,20px)] text-amber-200/70 mb-[1vh]">
+      已点亮 <span id="litNum" class="text-amber-300 font-semibold">0</span> / 27
+    </div>
+
+    <div id="board" class="flower-board">
+      <svg id="flower" class="flower-svg" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
+        <defs>
+          <!-- 玉兰着色：花心洋红 → 中段粉 → 外缘洁白（以花心为中心的径向渐变） -->
+          <radialGradient id="magnolia" gradientUnits="userSpaceOnUse" cx="50" cy="50" r="40">
+            <stop offset="0"    stop-color="#E0568E" />
+            <stop offset="0.12" stop-color="#EE7FA8" />
+            <stop offset="0.28" stop-color="#F6AEC6" />
+            <stop offset="0.46" stop-color="#FBD3E0" />
+            <stop offset="0.64" stop-color="#FFEAF0" />
+            <stop offset="0.82" stop-color="#FFF8F6" />
+            <stop offset="1"    stop-color="#FFFFFF" />
+          </radialGradient>
+          <!-- 中心花蕊光晕 -->
+          <radialGradient id="coreGlow" gradientUnits="userSpaceOnUse" cx="50" cy="50" r="11">
+            <stop offset="0"   stop-color="rgba(224,86,142,0.7)" />
+            <stop offset="0.6" stop-color="rgba(224,86,142,0.25)" />
+            <stop offset="1"   stop-color="rgba(224,86,142,0)" />
+          </radialGradient>
+        </defs>
+        <!-- 花蕊光晕（静态装饰，盛开时增亮） -->
+        <circle class="core-glow" cx="50" cy="50" r="10" fill="url(#coreGlow)" opacity="0.4" />
+        <!-- 花瓣由 JS 生成 -->
+      </svg>
+      <div id="names" class="names"></div>
+    </div>
+
+    <p class="mt-[1.2vh] text-[clamp(11px,1vw,16px)] text-white/35 tracking-[0.3em]">2026 · AMF</p>
+  </div>
+
+  <div id="qrcard">
+    <div id="qrcode"></div>
+    <p>扫码点亮</p>
+  </div>
+
+  <div id="celebration">
+    <div class="final-text">2026AMF，我们来了！</div>
+  </div>
+
+  <script>
+    const TOTAL = 27;
+    const svg = document.getElementById('flower');
+    const namesLayer = document.getElementById('names');
+    const litNum = document.getElementById('litNum');
+    const topText = document.getElementById('topText');
+    const celebration = document.getElementById('celebration');
+    const qrcard = document.getElementById('qrcard');
+    const SVGNS = 'http://www.w3.org/2000/svg';
+
+    // ====== 单朵正面玉兰构图（1:1 还原参考图造型）======
+    // 三层同心花瓣绕花心放射：外层 9 + 中层 9 + 内层 7 + 花心 2 = 27
+    const CX = 50, CY = 50;
+    const P = [];
+
+    function rot(p, deg) {
+      const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+      return [p[0] * c - p[1] * s, p[0] * s + p[1] * c];
+    }
+    // 单位外向方向（deg=0 朝上，顺时针增大）
+    function dir(deg) { return rot([0, -1], deg); }
+
+    // 添加一片花瓣：deg=朝向，len=长，wid=宽，baseR=花瓣根部离花心的偏移，kind=层级
+    function addPetal(deg, len, wid, baseR, kind) {
+      const d = dir(deg);
+      P.push({ x: CX + d[0] * baseR, y: CY + d[1] * baseR, len, wid, rot: deg, kind });
+    }
+    // 一整圈花瓣（带轻微长度抖动，更自然）
+    function ring(count, len, wid, baseR, start, kind) {
+      for (let i = 0; i < count; i++) {
+        const deg = start + i * (360 / count);
+        const L = len * (1 + ((i % 3) - 1) * 0.045);
+        addPetal(deg, L, wid, baseR, kind);
+      }
+    }
+
+    // 叠放顺序：先外层（在底），逐层向上，花心在最上
+    ring(9, 36, 18, 3.0, 0,  'outer');   // 外层：宽大舒展、近乎纯白
+    ring(9, 27.5, 15.5, 2.5, 20, 'mid'); // 中层：错位填补缝隙
+    ring(7, 19, 12.5, 2.0, 12, 'inner'); // 内层：较短、围拢花心、偏粉
+    addPetal(40, 9.5, 8, 0.6, 'core');   // 花心 2 片：洋红
+    addPetal(220, 9.5, 8, 0.6, 'core');
+
+    // 玉兰花瓣：宽圆倒卵形（widest near tip, rounded top），Catmull-Rom 平滑闭合
+    function petalPathD(o) {
+      const W = o.wid, L = o.len;
+      const pts = [
+        [0, 0], [-W * 0.35, -L * 0.12], [-W * 0.85, -L * 0.40], [-W * 1.0, -L * 0.66],
+        [-W * 0.55, -L * 0.92], [0, -L], [W * 0.55, -L * 0.92],
+        [W * 1.0, -L * 0.66], [W * 0.85, -L * 0.40], [W * 0.35, -L * 0.12],
+      ].map((p) => { const r = rot(p, o.rot); return [o.x + r[0], o.y + r[1]]; });
+      const f = (p) => `${p[0].toFixed(2)},${p[1].toFixed(2)}`;
+      let d = `M ${f(pts[0])} `;
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+        const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+        const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+        d += `C ${f(c1)} ${f(c2)} ${f(p2)} `;
+      }
+      return d + 'Z';
+    }
+
+    // 名字落点：按层级取不同半径，沿花瓣朝向排布，避免互相遮挡
+    const NAME_R = { outer: 21, mid: 15.5, inner: 10.5, core: 4.5 };
+
+    const tiles = [];
+    P.forEach((o) => {
+      const path = document.createElementNS(SVGNS, 'path');
+      path.setAttribute('d', petalPathD(o));
+      path.setAttribute('class', 'petal k-' + o.kind);
+      svg.appendChild(path);
+
+      const d = dir(o.rot), r = NAME_R[o.kind];
+      const nameEl = document.createElement('div');
+      nameEl.className = 'name ' + (o.kind === 'core' ? 't-light' : 't-dark');
+      nameEl.style.left = (CX + d[0] * r) + '%';
+      nameEl.style.top = (CY + d[1] * r) + '%';
+      namesLayer.appendChild(nameEl);
+      // 记录该花瓣尺寸（SVG 单位），供名字自适应使用
+      tiles.push({ path, nameEl, wid: o.wid, len: o.len, kind: o.kind });
+    });
+
+    const board = document.getElementById('board');
+    // 各层字号放大系数：花心保持当前大小，越往外逐层变大
+    const NAME_SCALE = { core: 1.0, inner: 1.18, mid: 1.4, outer: 1.7 };
+    // 名字大小自适应：以所在花瓣的尺寸为基准，并随名字长度收缩以保证不溢出
+    function sizeName(t) {
+      const text = t.nameEl.textContent || '';
+      if (!text) return;
+      const boardW = board.clientWidth;
+      if (!boardW) return;
+      const unit = boardW / 100;            // 1 个 SVG 单位 = 多少像素
+      const petalW = 2 * t.wid * unit;      // 花瓣最宽处（像素）
+      const petalL = t.len * unit;          // 花瓣长度（像素）
+      const n = Array.from(text).length;    // 字符数（含中文）
+      const boxW = petalW * 0.86;           // 名字框宽度（允许换行到 2 行）
+      const scale = NAME_SCALE[t.kind] || 1;
+      // 1) 由花瓣大小决定的基准字号 × 分层系数（越外圈越大）
+      let fs = petalW * 0.42 * scale;
+      // 2) 受宽度约束：长名字按 2 行排，每行约 ceil(n/2) 字
+      const perLine = Math.max(1, Math.ceil(n / 2));
+      fs = Math.min(fs, boxW / perLine);
+      // 3) 受花瓣长度约束（最多 2 行高）
+      fs = Math.min(fs, (petalL * 0.72) / (2 * 1.05));
+      // 4) 兜底范围（上限放宽，让外圈花瓣的字能真正变大）
+      fs = Math.max(6, Math.min(fs, 96));
+      t.nameEl.style.fontSize = fs.toFixed(1) + 'px';
+      t.nameEl.style.width = boxW.toFixed(0) + 'px';
+    }
+    function resizeAllNames() {
+      tiles.forEach((t) => { if (t.nameEl.classList.contains('show')) sizeName(t); });
+    }
+    window.addEventListener('resize', resizeAllNames);
+
+    let completed = false;
+    function render(slots) {
+      let count = 0;
+      slots.forEach((slot, i) => {
+        const t = tiles[i];
+        if (!t) return;
+        if (slot.status) {
+          count++;
+          if (!t.path.classList.contains('lit')) {
+            t.path.classList.add('lit');
+            t.nameEl.textContent = slot.nickname || '';
+            sizeName(t);
+            t.nameEl.classList.add('show');
+          }
+        } else {
+          t.path.classList.remove('lit');
+          t.nameEl.classList.remove('show');
+          t.nameEl.textContent = '';
+        }
+      });
+      litNum.textContent = count;
+    }
+
+    function fireConfetti() {
+      const colors = ['#E0568E', '#F6AEC6', '#FFFFFF', '#ECC94B', '#F7E7B4'];
+      const end = Date.now() + 6000;
+      (function frame() {
+        confetti({ particleCount: 6, angle: 60, spread: 75, origin: { x: 0 }, colors });
+        confetti({ particleCount: 6, angle: 120, spread: 75, origin: { x: 1 }, colors });
+        confetti({ particleCount: 4, angle: 90, spread: 100, origin: { x: 0.5, y: 0 }, colors });
+        if (Date.now() < end) requestAnimationFrame(frame);
+      })();
+      confetti({ particleCount: 220, spread: 160, startVelocity: 55, origin: { y: 0.5 }, colors });
+    }
+    function celebrate() {
+      if (completed) return;
+      completed = true;
+      topText.textContent = '汇聚成光';
+      svg.classList.add('bloom');
+      qrcard.classList.add('hide');
+      fireConfetti();
+      setTimeout(() => celebration.classList.add('show'), 400);
+    }
+
+    (function initQR() {
+      const params = new URLSearchParams(location.search);
+      const joinUrl = params.get('join') || (location.origin + '/');
+      new QRCode(document.getElementById('qrcode'), {
+        text: joinUrl, width: 150, height: 150,
+        colorDark: '#0B1026', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M,
+      });
+    })();
+
+    const socket = io();
+    socket.on('slots_status', (slots) => {
+      render(slots);
+      if (slots.filter((s) => s.status).length >= TOTAL) celebrate();
+    });
+    socket.on('all_completed', () => celebrate());
+    socket.on('reset_done', () => {
+      completed = false;
+      celebration.classList.remove('show');
+      svg.classList.remove('bloom');
+      qrcard.classList.remove('hide');
+      topText.textContent = '付出善意，彼此连接';
+    });
+  </script>
+</body>
+</html>

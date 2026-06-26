@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>2026AMF · 点亮拼图</title>
+
+  <script src="/vendor/tailwind.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+
+  <style>
+    :root {
+      --gold: #ECC94B;
+      --gold-2: #D69E2E;
+    }
+    html, body {
+      margin: 0; height: 100%;
+      background:
+        radial-gradient(ellipse at 50% 0%, #15203f 0%, #0B1026 50%, #060914 100%);
+      font-family: "Noto Serif SC", "Songti SC", "PingFang SC", system-ui, serif;
+      color: #fff;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glow-text {
+      background: linear-gradient(90deg, rgba(247,231,180,0.4), #F7E7B4, rgba(247,231,180,0.4));
+      background-size: 200% auto;
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      animation: shine 6s linear infinite;
+    }
+    @keyframes shine { to { background-position: 200% center; } }
+
+    .gold-input {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(236,201,75,0.35);
+      color: #fff;
+      transition: border-color .3s, box-shadow .3s;
+    }
+    .gold-input::placeholder { color: rgba(255,255,255,0.3); }
+    .gold-input:focus {
+      outline: none;
+      border-color: var(--gold);
+      box-shadow: 0 0 0 3px rgba(236,201,75,0.15);
+    }
+
+    .gold-btn {
+      background: linear-gradient(135deg, #ECC94B, #D69E2E);
+      color: #2a1d04;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      box-shadow: 0 8px 30px rgba(236,201,75,0.35);
+      transition: transform .15s ease, box-shadow .3s ease, opacity .3s ease;
+    }
+    .gold-btn:active:not(:disabled) { transform: scale(0.97); }
+    .gold-btn:disabled {
+      background: rgba(255,255,255,0.08);
+      color: rgba(255,255,255,0.55);
+      box-shadow: none;
+      cursor: default;
+    }
+
+    /* 点亮成功后的光环 */
+    .halo {
+      width: 120px; height: 120px; border-radius: 9999px;
+      background: radial-gradient(circle, rgba(236,201,75,0.5) 0%, transparent 70%);
+      animation: pulse 2.4s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(0.85); opacity: 0.6; }
+      50% { transform: scale(1.1); opacity: 1; }
+    }
+    .toast {
+      position: fixed; left: 50%; bottom: 8%; transform: translateX(-50%) translateY(20px);
+      background: rgba(20,28,52,0.95);
+      border: 1px solid rgba(236,201,75,0.3);
+      padding: 12px 22px; border-radius: 12px;
+      font-size: 14px; opacity: 0; pointer-events: none;
+      transition: opacity .3s, transform .3s;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+
+<body>
+  <div class="min-h-screen flex flex-col items-center justify-center px-8">
+
+    <!-- ====== 初始：点亮界面 ====== -->
+    <section id="entry" class="w-full max-w-sm flex flex-col items-center text-center">
+      <p class="glow-text text-sm tracking-[0.4em] mb-3">2026 · AMF</p>
+      <h1 class="glow-text text-3xl font-bold mb-2 tracking-[0.12em]">你准备好了吗？</h1>
+      <p class="text-white/45 text-sm mb-10 leading-relaxed">
+        付出善意，彼此连接<br/>一同拼成完整的玉兰花
+      </p>
+
+      <input
+        id="nickname"
+        type="text"
+        maxlength="6"
+        class="gold-input w-full text-center text-lg rounded-xl py-4 mb-6"
+        placeholder="写下你的名字或祝福（限6字）"
+      />
+
+      <button id="lightBtn" class="gold-btn w-full rounded-xl py-4 text-lg">
+        点亮拼图
+      </button>
+
+      <p id="hint" class="text-white/35 text-xs mt-5 h-4"></p>
+    </section>
+
+    <!-- ====== 成功：已点亮界面 ====== -->
+    <section id="done" class="hidden w-full max-w-sm flex-col items-center text-center">
+      <div class="halo mb-8"></div>
+      <h2 class="glow-text text-3xl font-bold mb-3">你我同行</h2>
+      <p id="doneName" class="text-amber-300 text-lg mb-2"></p>
+      <p class="text-white/45 text-sm leading-relaxed">
+        你的微光已汇入大屏<br/>请抬头见证 27 块全部点亮的时刻
+      </p>
+    </section>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const STORAGE_KEY = 'amf2026_isLit';
+    const STORAGE_NAME = 'amf2026_nickname';
+
+    const entry = document.getElementById('entry');
+    const done = document.getElementById('done');
+    const doneName = document.getElementById('doneName');
+    const input = document.getElementById('nickname');
+    const btn = document.getElementById('lightBtn');
+    const hint = document.getElementById('hint');
+    const toast = document.getElementById('toast');
+
+    let toastTimer = null;
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+    }
+
+    // 切到「已点亮」界面
+    function showDone(name) {
+      entry.classList.add('hidden');
+      entry.classList.remove('flex');
+      done.classList.remove('hidden');
+      done.classList.add('flex');
+      doneName.textContent = name ? `「${name}」` : '';
+    }
+
+    // 防刷：本地已点亮则直接展示完成态
+    if (localStorage.getItem(STORAGE_KEY) === 'true') {
+      showDone(localStorage.getItem(STORAGE_NAME) || '');
+    }
+
+    const socket = io();
+
+    // 点击点亮
+    btn.addEventListener('click', () => {
+      const nickname = input.value.trim();
+      if (!nickname) {
+        hint.textContent = '先写下你的名字或祝福吧';
+        input.focus();
+        return;
+      }
+      hint.textContent = '';
+      btn.disabled = true;
+      btn.textContent = '点亮中…';
+      socket.emit('light_up', { nickname });
+    });
+
+    // 回车提交
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') btn.click();
+    });
+
+    // 点亮成功
+    socket.on('light_up_success', (data) => {
+      btn.disabled = true;
+      btn.textContent = '你我同行';
+      localStorage.setItem(STORAGE_KEY, 'true');
+      localStorage.setItem(STORAGE_NAME, data.nickname || '');
+      setTimeout(() => showDone(data.nickname), 600);
+    });
+
+    // 点亮失败（已满）
+    socket.on('light_up_failed', (data) => {
+      btn.disabled = true;
+      btn.textContent = '使命已达成';
+      hint.textContent = (data && data.message) || '使命已达成';
+      showToast('27 块已全部点亮，使命已达成 🌟');
+    });
+
+    // 现场重置后，允许重新点亮（清掉本地标记需手动，这里仅提示）
+    socket.on('reset_done', () => {
+      showToast('现场已重置');
+    });
+  </script>
+</body>
+</html>

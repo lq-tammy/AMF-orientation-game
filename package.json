@@ -1,0 +1,20 @@
+{
+  "name": "amf-2026-interactive-puzzle",
+  "version": "1.0.0",
+  "description": "2026AMF 现场互动拼图游戏 —— 27 块玉兰花点亮墙",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node demo_fill.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.3"
+  }
+}
